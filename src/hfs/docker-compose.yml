@@ -1,0 +1,100 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # HFS 3.4.3 is a web file server: share folders or single
+    # files through the browser, with accounts, uploads and
+    # one-click ZIP download of whole folders.
+    # Packaged unmodified from the upstream author's official
+    # Docker Hub image rejetto/hfs:v3.4.3, version-pinned
+    # for amd64 and arm64 (verified from the Docker Hub API), not
+    # latest. The image is about 71 MB. Its container port is 80
+    # by default, which an unprivileged user cannot bind, so this
+    # package sets HFS_PORT=8080 (the upstream-supported
+    # configuration variable) and publishes it as host port 19136.
+    # One container; all state lives in the two app data folders
+    # below, so no external database or service is needed.
+    # Licence: GPL-3.0 (upstream LICENSE bundled verbatim as
+    # upstream-LICENSE.txt); HFS is a project of rejetto (Massimo
+    # Melina). This package is not affiliated with or endorsed by
+    # the upstream author.
+    # The upstream image runs as root by default (no USER in its
+    # Dockerfile), so this package sets user 1000:1000: no root,
+    # no privileged mode, no host networking and no devices.
+    image: rejetto/hfs:v3.4.3
+    container_name: __APP_ID__
+    restart: unless-stopped
+    user: "1000:1000"
+    # First start, before the web server accepts any request: the
+    # upstream image ships a published default admin password
+    # (admin/please-change) when no password variable is set, so
+    # this package never lets an instance start with it. The
+    # entrypoint generates a random 24-character admin password
+    # on first start and stores it mode 600 in
+    # /data/admin-password.txt (never printed to the log), then
+    # hands it to the upstream entrypoint through the
+    # upstream-supported HFS_INITIAL_ADMIN_PASSWORD variable,
+    # which only applies when the entrypoint creates a missing
+    # config.yaml and is ignored once a configuration exists, so
+    # reusing the stored value on later starts cannot reset a
+    # password the administrator chose. Sign in as admin with
+    # that generated password and change it in the admin panel.
+    # The admin panel always requires a login: HFS_LOCALHOST_ADMIN
+    # disables the upstream localhost bypass. The update check is
+    # disabled with HFS_AUTO_CHECK_UPDATE=false (the upstream
+    # entrypoint's DISABLE_UPDATE=1 only blocks applying updates,
+    # the daily GitHub check still runs without this setting);
+    # usage-statistics sharing stays at its off default.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        mkdir -p /data
+        if [ ! -s /data/admin-password.txt ]; then
+          umask 077
+          head -c 300 /dev/urandom | tr -dc 'A-Za-z0-9' | head -c 24 > /data/admin-password.txt.tmp
+          chmod 600 /data/admin-password.txt.tmp
+          mv /data/admin-password.txt.tmp /data/admin-password.txt
+        fi
+        HFS_INITIAL_ADMIN_PASSWORD=$(cat /data/admin-password.txt)
+        export HFS_INITIAL_ADMIN_PASSWORD
+        exec /opt/hfs/docker-entrypoint.sh
+    environment:
+      - HFS_PORT=8080
+      - HFS_LOCALHOST_ADMIN=false
+      - HFS_AUTO_CHECK_UPDATE=false
+      - DISABLE_UPDATE=1
+    # Two mounts under the app data folder: data/ holds the HFS
+    # configuration (config.yaml, created by the upstream
+    # entrypoint), the access log and the generated
+    # admin-password.txt; shares/ is the folder HFS shares (the
+    # upstream entrypoint pre-configures it as the virtual file
+    # system source). Put files to share under shares/ or upload
+    # them through the web UI. Deleting the app data folder
+    # deletes the configuration, the accounts and the shared files
+    # together, so keep a private backup of the files.
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data:/data
+      - /Volume1/DockerAppData/__APP_ID__/shares:/shares
+    # Web UI: http://<NAS>:19136/ (8080 inside the container).
+    # No other port is published. Plain HTTP, so keep port 19136
+    # on a trusted LAN only and never forward it to the internet.
+    # Note the shared folders are public by default: anyone who
+    # can reach the port can browse and download them; uploads
+    # and deletes are admin-only unless you change that.
+    ports:
+      - "19136:8080"
+    # Healthcheck: the debian image ships curl, so probe the
+    # frontend page on loopback (200 once the server is up).
+    healthcheck:
+      test: ["CMD", "curl", "--noproxy", "*", "-fsS", "--max-time", "3", "http://127.0.0.1:8080/~/frontend/index.html"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+x-app-meta:
+  web:
+    port: 19136
+    protocol: http
